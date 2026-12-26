@@ -1,0 +1,140 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  assignClusterId, canonicalize, detectLoop, isExempt, isMutatingTool, isStagnant,
+  levenshtein, nearEqual, resolveOptions, resultFingerprint,
+} from "./detect.ts";
+
+describe("levenshtein", () => {
+  it("identical strings are 0", () => assert.equal(levenshtein("grep asdf:10", "grep asdf:10"), 0));
+  it("kitten/sitting is 3", () => assert.equal(levenshtein("kitten", "sitting"), 3));
+  it("single char edit is 1", () => assert.equal(levenshtein("grep asdf:10", "grep asdf:20"), 1));
+});
+
+const opts = { maxEditDistance: 4, similarityThreshold: 0.9 };
+
+describe("nearEqual", () => {
+  it("one-char edit in short strings", () =>
+    assert.equal(nearEqual("grep asdf:10", "grep asdf:20", opts), true));
+  it("one-char edit in longer strings", () =>
+    assert.equal(nearEqual("grep Someting*Something", "grep Something*Something", opts), true));
+  it("different words are not near", () =>
+    assert.equal(nearEqual("grep foo", "cat baz", opts), false));
+  // distance("grep foo", "cat baz") = 5 > maxEditDistance 4
+  it("60-char strings differing by 1 char", () => {
+    const a = "x".repeat(60);
+    assert.equal(nearEqual(a, a.slice(0, 30) + "y" + a.slice(31), opts), true);
+  });
+  it("20-char strings differing by 5 chars", () => {
+    const a = "z".repeat(20);
+    assert.equal(nearEqual(a, a.slice(0, 10) + "wxywx" + a.slice(15), opts), false);
+  });
+});
+
+describe("canonicalize", () => {
+  it("shell command ignores description/timeout and collapses whitespace", () => {
+    const a = canonicalize("shell", { command: "echo  hi\n  there", description: "d", timeout: 5000 });
+    const b = canonicalize("shell", { command: "echo hi there", description: "other", timeout: 9000 });
+    assert.equal(a.normalized, b.normalized);
+  });
+  it("~ and $HOME become <HOME>", () => {
+    const a = canonicalize("shell", { command: "cat ~/notes.txt" });
+    const b = canonicalize("shell", { command: "cat $HOME/notes.txt" });
+    assert.equal(a.normalized, b.normalized);
+    assert.match(a.signature, /<HOME>/);
+  });
+  it("grep keeps pattern+flags and ignores path", () => {
+    const a = canonicalize("grep", { pattern: "TODO", flags: ["-n"], path: "/a/b" });
+    const b = canonicalize("grep", { pattern: "TODO", flags: ["-n"], path: "/x/y" });
+    assert.equal(a.normalized, b.normalized);
+  });
+  it("unknown tool serializes with sorted keys, strips description recursively", () => {
+    const a = canonicalize("custom", { b: 1, a: { nested: 2, description: "x" } });
+    const b = canonicalize("custom", { a: { nested: 2, description: "y" }, b: 1 });
+    assert.equal(a.normalized, b.normalized);
+  });
+});
+
+describe("assignClusterId", () => {
+  const recs = [
+    { signature: "grep asdf:10", clusterId: 0 },
+    { signature: "grep asdf:20", clusterId: 0 },
+    { signature: "grep asdf:30", clusterId: 0 },
+  ] as any[];
+  it("near signature reuses cluster", () =>
+    assert.equal(assignClusterId("grep asdf:40", recs, 1, opts), 0));
+  it("different signature gets next id", () =>
+    assert.equal(assignClusterId("grep zzz", recs, 1, opts), 1));
+});
+
+describe("detectLoop", () => {
+  it("period 1", () => assert.equal(detectLoop([1, 1, 1], 3, 4)?.period, 1));
+  it("period 2", () => assert.equal(detectLoop([1, 2, 1, 2, 1, 2], 3, 4)?.period, 2));
+  it("period 3", () => assert.equal(detectLoop([1, 2, 3, 1, 2, 3, 1, 2, 3], 3, 4)?.period, 3));
+  it("period 4", () => assert.equal(detectLoop([1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4], 3, 4)?.period, 4));
+  it("no loop", () => assert.equal(detectLoop([1, 2, 3, 1, 2, 4, 1, 2, 5], 3, 4), undefined));
+  it("all-same period-1 pattern with period 2 is skipped", () =>
+    assert.equal(detectLoop([1, 2, 1, 2], 3, 4), undefined));
+});
+
+describe("resultFingerprint", () => {
+  it("strips timestamps, addresses and durations", () => {
+    const fp = resultFingerprint("2024-01-02T03:04:05Z at 0xdeadbeef took 120ms");
+    assert.equal(fp, "<TS> at <ADDR> took <DUR>");
+  });
+  it("joins text content blocks", () => {
+    const fp = resultFingerprint({ content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] });
+    assert.equal(fp, "a b");
+  });
+  it("caps at 8000 chars", () =>
+    assert.equal(resultFingerprint("x".repeat(20000)).length, 8000));
+});
+
+describe("isStagnant", () => {
+  it("identical hash", () => assert.equal(isStagnant("abc", ["abc"]), true));
+  it("near-identical (1-char diff)", () => assert.equal(isStagnant("grep asdf:10", ["grep asdf:11"]), true));
+  it("different hash", () => assert.equal(isStagnant("grep foo", ["grep bar baz qux"]), false));
+  it("undefined current", () => assert.equal(isStagnant(undefined, ["abc"]), false));
+});
+
+describe("isExempt", () => {
+  const ex = { exemptTools: ["skill"], exemptCommands: ["sleep *", "*install*"] };
+  it("exempt tool", () => assert.equal(isExempt("skill", "anything", ex), true));
+  it("exempt tool is case-insensitive", () => assert.equal(isExempt("SKILL", "anything", ex), true));
+  it("exempt command sleep", () => assert.equal(isExempt("shell", "sleep 5", ex), true));
+  it("exempt command install", () => assert.equal(isExempt("shell", "npm install foo", ex), true));
+  it("non-exempt command", () => assert.equal(isExempt("shell", "grep foo", ex), false));
+});
+
+describe("isMutatingTool", () => {
+  it("mutating tools", () => {
+    for (const t of ["edit", "write", "patch", "apply_patch"]) assert.equal(isMutatingTool(t), true);
+  });
+  it("non-mutating tools", () => {
+    for (const t of ["shell", "read"]) assert.equal(isMutatingTool(t), false);
+  });
+});
+
+describe("resolveOptions", () => {
+  it("undefined gives defaults", () => assert.deepEqual(resolveOptions(undefined), {
+    mode: "nudge-then-block", repeatCount: 3, maxPeriod: 4, maxEditDistance: 4,
+    similarityThreshold: 0.9, requireStagnantOutput: true, maxBlocksPerTurn: 3,
+    historyWindow: 24, maxTrackedSessions: 200, exemptTools: ["skill"],
+    exemptCommands: ["sleep *", "watch *", "*install*", "*bootstrap*"],
+  }));
+  it("merges overrides", () => {
+    const o = resolveOptions({ repeatCount: 2, maxPeriod: 8 });
+    assert.equal(o.repeatCount, 2);
+    assert.equal(o.maxPeriod, 8);
+  });
+  it("clamps and falls back on bad values", () => {
+    const o = resolveOptions({ mode: "bad", repeatCount: 999, similarityThreshold: 5 });
+    assert.equal(o.mode, "nudge-then-block");
+    assert.equal(o.repeatCount, 64);
+    assert.equal(o.similarityThreshold, 1);
+  });
+  it("non-array exemptTools falls back to defaults", () => {
+    const o = resolveOptions({ exemptTools: "nope" });
+    assert.deepEqual(o.exemptTools, ["skill"]);
+  });
+});

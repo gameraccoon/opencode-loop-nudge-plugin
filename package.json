@@ -1,0 +1,15 @@
+{
+  "name": "opencode-loop-nudge-plugin",
+  "version": "0.1.0",
+  "description": "OpenCode V2 server plugin that detects a model stuck repeating tool calls and nudges or blocks it.",
+  "license": "MIT",
+  "keywords": ["opencode", "plugin", "loop-detection", "agent", "llm"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gameraccoon/opencode-loop-nudge-plugin.git"
+  },
+  "homepage": "https://github.com/gameraccoon/opencode-loop-nudge-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/gameraccoon/opencode-loop-nudge-plugin/issues"
+  }
+}
