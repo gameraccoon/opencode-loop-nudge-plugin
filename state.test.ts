@@ -25,6 +25,39 @@ describe("period-1 loop and escalation", () => {
   });
 });
 
+describe("batch-aware detection (steps by messageID)", () => {
+  it("3-call batch repeated 4x nudges once then blocks, not per call", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const sid = "batch1";
+    const calls = [
+      { pattern: "foo", path: "/a" },
+      { pattern: "bar", path: "/b" },
+      { pattern: "baz", path: "/c" },
+    ];
+    const result = { content: [{ type: "text", text: "No matches found" }] };
+    const actions: string[] = [];
+    for (let round = 0; round < 4; round++) {
+      const messageID = `m${round}`;
+      for (let i = 0; i < calls.length; i++) {
+        const id = `r${round}c${i}`;
+        const d = evaluateBefore(state, { tool: "grep", sessionID: sid, messageID, id, input: calls[i] }, opts);
+        actions.push(d.action);
+        recordAfter(state, { tool: "grep", sessionID: sid, id, status: "completed", result }, opts);
+      }
+    }
+    // 4 rounds x 3 calls: the 3rd round's first call nudges (once for the whole
+    // batch), the 4th round's first call blocks. The other calls of each batch
+    // are allowed because the step was already decided.
+    assert.deepEqual(actions, [
+      "allow", "allow", "allow",
+      "allow", "allow", "allow",
+      "nudge", "allow", "allow",
+      "block", "allow", "allow",
+    ]);
+  });
+});
+
 describe("near-identical commands", () => {
   it("clusters line-number variants", () => {
     const state = createLoopState();

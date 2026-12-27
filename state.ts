@@ -1,9 +1,9 @@
 // Per-session state and loop decisions for the loop-nudge plugin.
 import {
-  assignClusterId, canonicalize, detectLoop, isExempt, isMutatingTool, isStagnant,
-  resultFingerprint,
+  assignClusterIdWithPending, canonicalize, detectLoop, detectStepLoop, isExempt, isMutatingTool,
+  isStagnant, resultFingerprint,
 } from "./detect.ts";
-import type { CallRecord, LoopOptions } from "./detect.ts";
+import type { CallRecord, LoopMatch, LoopOptions, StepRecord } from "./detect.ts";
 
 export interface PendingCall {
   tool: string;
@@ -12,6 +12,12 @@ export interface PendingCall {
   clusterId: number;
   time: number;
   mutationEpoch: number;
+}
+
+export interface CurrentStep {
+  messageID: string;
+  clusterIds: number[];
+  decided: boolean;
 }
 
 export interface SessionState {
@@ -23,6 +29,8 @@ export interface SessionState {
   compactCount: number;
   lastInterventionEpoch: number;
   nextClusterId: number;
+  steps: StepRecord[];
+  currentStep: CurrentStep | null;
 }
 
 export interface LoopState {
@@ -49,6 +57,7 @@ export function getSession(state: LoopState, sessionID: string, opts: LoopOption
     calls: [], pending: new Map(), mutationEpoch: 0, nudgeCount: 0, blockCount: 0,
     compactCount: 0,
     lastInterventionEpoch: 0, nextClusterId: 1,
+    steps: [], currentStep: null,
   };
   state.sessions.set(sessionID, fresh);
   return fresh;
@@ -83,10 +92,32 @@ export function evaluateBefore(
     return { action: "allow", message: "" };
   }
 
-  const clusterId = assignClusterId(signature, s.calls, s.nextClusterId, opts);
+  const pendingSigs = [...s.pending.values()].map((p) => ({
+    signature: p.signature, clusterId: p.clusterId,
+  }));
+  const clusterId = assignClusterIdWithPending(
+    signature, s.calls, pendingSigs, s.nextClusterId, opts,
+  );
   if (clusterId === s.nextClusterId) s.nextClusterId++;
-  const ids = [...s.calls.map((c) => c.clusterId), clusterId];
-  const match = detectLoop(ids, opts.repeatCount, opts.maxPeriod);
+
+  // Batch-aware detection: group calls into steps by messageID. A step is the
+  // set of cluster ids of one assistant message's tool-call batch; repetition
+  // of the step-set sequence is what constitutes the loop.
+  const messageID = event.messageID ?? event.id;
+  if (!s.currentStep || s.currentStep.messageID !== messageID) {
+    s.currentStep = { messageID, clusterIds: [], decided: false };
+    s.steps.push({ messageID, clusterIds: [] });
+    const maxSteps = opts.maxPeriod * opts.repeatCount + 8;
+    if (s.steps.length > maxSteps) s.steps.splice(0, s.steps.length - maxSteps);
+  }
+  const step = s.currentStep;
+  if (!step.clusterIds.includes(clusterId)) step.clusterIds.push(clusterId);
+  const lastStep = s.steps[s.steps.length - 1];
+  if (lastStep) lastStep.clusterIds = step.clusterIds;
+
+  const match: LoopMatch | undefined = step.decided
+    ? undefined
+    : detectStepLoop(s.steps, opts.repeatCount, opts.maxPeriod);
   const pending: PendingCall = {
     tool: event.tool, signature, normalized, clusterId, time: nowMs, mutationEpoch: s.mutationEpoch,
   };
@@ -172,6 +203,8 @@ export function evaluateBefore(
   s.lastInterventionEpoch = s.mutationEpoch;
 
   if (action === "nudge" || action === "compact") s.pending.set(event.id, pending);
+  // One escalation per step: the remaining calls of this batch are allowed.
+  step.decided = true;
   return { action, period: match.period, message };
 }
 

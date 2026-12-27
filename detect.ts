@@ -247,9 +247,70 @@ export function assignClusterId(
   return nextClusterId;
 }
 
+/**
+ * Like assignClusterId, but also scans the in-flight (pending) calls of the
+ * current batch so concurrent calls in the same batch don't collapse into
+ * stale clusters left over from the previous batch. `recent` (completed) is
+ * checked first, then `pendingSigs` (newest-first within each list).
+ */
+export function assignClusterIdWithPending(
+  signature: string,
+  recent: readonly CallRecord[],
+  pendingSigs: readonly { signature: string; clusterId: number }[],
+  nextClusterId: number,
+  opts: Pick<LoopOptions, "maxEditDistance" | "similarityThreshold">,
+): number {
+  for (let i = recent.length - 1; i >= 0; i--) {
+    if (nearEqual(signature, recent[i].signature, opts)) return recent[i].clusterId;
+  }
+  for (let i = pendingSigs.length - 1; i >= 0; i--) {
+    if (nearEqual(signature, pendingSigs[i].signature, opts)) return pendingSigs[i].clusterId;
+  }
+  return nextClusterId;
+}
+
 export interface LoopMatch {
   period: number;
   pattern: string[];
+}
+
+export interface StepRecord {
+  messageID: string;
+  clusterIds: number[];
+}
+
+function stepKey(clusterIds: readonly number[]): string {
+  return [...clusterIds].sort((a, b) => a - b).join(",");
+}
+
+export function detectStepLoop(
+  steps: readonly StepRecord[],
+  repeatCount: number,
+  maxPeriod: number,
+): LoopMatch | undefined {
+  if (steps.length < repeatCount) return undefined;
+  const keys = steps.map((step) => stepKey(step.clusterIds));
+  for (let p = 1; p <= maxPeriod; p++) {
+    if (keys.length < p * repeatCount) continue;
+    const start = keys.length - p * repeatCount;
+    let ok = true;
+    for (let i = 0; i < p && ok; i++) {
+      const first = keys[start + i];
+      for (let r = 1; r < repeatCount; r++) {
+        if (keys[start + r * p + i] !== first) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (!ok) continue;
+    if (p >= 2) {
+      const distinct = new Set(keys.slice(start, start + p)).size;
+      if (distinct < 2) continue;
+    }
+    return { period: p, pattern: keys.slice(start, start + p) };
+  }
+  return undefined;
 }
 
 export function detectLoop(

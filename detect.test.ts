@@ -1,9 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_OPTIONS, assignClusterId, canonicalize, detectLoop, isExempt, isMutatingTool,
-  isStagnant, levenshtein, nearEqual, resolveOptions, resultFingerprint,
+  DEFAULT_OPTIONS, assignClusterId, assignClusterIdWithPending, canonicalize, detectLoop,
+  detectStepLoop, isExempt, isMutatingTool, isStagnant, levenshtein, nearEqual, resolveOptions,
+  resultFingerprint,
 } from "./detect.ts";
+import type { StepRecord } from "./detect.ts";
 
 describe("levenshtein", () => {
   it("identical strings are 0", () => assert.equal(levenshtein("grep asdf:10", "grep asdf:10"), 0));
@@ -89,6 +91,32 @@ describe("assignClusterId", () => {
     assert.equal(assignClusterId("grep zzz", recs, 1, opts), 1));
 });
 
+describe("assignClusterIdWithPending", () => {
+  const recs = [
+    { signature: "grep asdf:10", clusterId: 0 },
+    { signature: "grep asdf:20", clusterId: 0 },
+    { signature: "grep asdf:30", clusterId: 0 },
+  ] as any[];
+  const pending = [
+    { signature: "grep asdf:40", clusterId: 1 },
+    { signature: "grep zzz", clusterId: 2 },
+  ] as any[];
+
+  it("pending-only match returns the pending call's cluster id", () =>
+    assert.equal(assignClusterIdWithPending("grep zzz", recs, pending, 3, opts), 2));
+  it("no match in recent or pending returns nextClusterId", () =>
+    // "cat baz" is far from both the recent "grep asdf:*" records and the
+    // pending "grep asdf:40"/"grep zzz" signatures (distance > maxEditDistance).
+    assert.equal(assignClusterIdWithPending("cat baz", recs, pending, 3, opts), 3));
+  it("completed match wins over pending (order check)", () => {
+    // "grep asdf:40" is near-equal to both recs[2] ("grep asdf:30", id 0)
+    // and pending[0] ("grep asdf:40", id 1); recent must win.
+    assert.equal(assignClusterIdWithPending("grep asdf:40", recs, pending, 3, opts), 0);
+  });
+  it("pending match with empty recent still reuses cluster id", () =>
+    assert.equal(assignClusterIdWithPending("grep zzz", [], pending, 3, opts), 2));
+});
+
 describe("detectLoop", () => {
   it("period 1", () => assert.equal(detectLoop([1, 1, 1], 3, 4)?.period, 1));
   it("period 2", () => assert.equal(detectLoop([1, 2, 1, 2, 1, 2], 3, 4)?.period, 2));
@@ -97,6 +125,48 @@ describe("detectLoop", () => {
   it("no loop", () => assert.equal(detectLoop([1, 2, 3, 1, 2, 4, 1, 2, 5], 3, 4), undefined));
   it("all-same period-1 pattern with period 2 is skipped", () =>
     assert.equal(detectLoop([1, 2, 1, 2], 3, 4), undefined));
+});
+
+describe("detectStepLoop", () => {
+  const step = (messageID: string, clusterIds: number[]): StepRecord => ({ messageID, clusterIds });
+
+  it("3 identical steps match with period 1", () => {
+    const steps = [step("m0", [1, 2, 3]), step("m1", [1, 2, 3]), step("m2", [1, 2, 3])];
+    const match = detectStepLoop(steps, 3, 4);
+    assert.ok(match);
+    assert.equal(match.period, 1);
+    assert.deepEqual(match.pattern, ["1,2,3"]);
+  });
+
+  it("2 identical steps below repeatCount=3 do not match", () => {
+    const steps = [step("m0", [1, 2, 3]), step("m1", [1, 2, 3])];
+    assert.equal(detectStepLoop(steps, 3, 4), undefined);
+  });
+
+  it("steps with different cluster-id sets do not match", () => {
+    const steps = [
+      step("m0", [1, 2, 3]), step("m1", [1, 2, 3]), step("m2", [1, 2, 4]),
+    ];
+    assert.equal(detectStepLoop(steps, 3, 4), undefined);
+  });
+
+  it("period-2 step cycle (A,B,A,B,A,B) matches period 2", () => {
+    const steps = [
+      step("m0", [1]), step("m1", [2]), step("m2", [1]), step("m3", [2]),
+      step("m4", [1]), step("m5", [2]),
+    ];
+    const match = detectStepLoop(steps, 3, 4);
+    assert.ok(match);
+    assert.equal(match.period, 2);
+    assert.deepEqual(match.pattern, ["1", "2"]);
+  });
+
+  it("clusterIds are order-insensitive", () => {
+    const steps = [step("m0", [2, 1, 3]), step("m1", [1, 2, 3]), step("m2", [3, 2, 1])];
+    const match = detectStepLoop(steps, 3, 4);
+    assert.ok(match);
+    assert.equal(match.period, 1);
+  });
 });
 
 describe("resultFingerprint", () => {
