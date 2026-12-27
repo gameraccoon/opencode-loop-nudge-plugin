@@ -177,6 +177,50 @@ describe("V2 event dispatch", () => {
   });
 });
 
+describe("fresh loop after progress resets the ladder", () => {
+  it("nudge after a mutation restarts the ladder at nudge", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { command: "grep foo" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "reset_a", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    // A mutating edit bumps the epoch and clears the call history.
+    assert.equal(step(state, opts, "reset_a", "e0", "edit", { path: "a.ts" }), "allow");
+    const second = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "reset_a", `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(second, ["allow", "allow", "nudge"]);
+  });
+
+  it("nudge after interrupt-level escalation restarts at nudge", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { command: "grep foo" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "reset_b", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    // Escalate: block×3 then interrupt (step skips recordAfter for these).
+    const rest = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "reset_b", `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(rest, ["block", "block", "block", "interrupt"]);
+    assert.equal(step(state, opts, "reset_b", "e0", "edit", { path: "a.ts" }), "allow");
+    const second = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "reset_b", `c${i}`, "shell", input, "hit"));
+    assert.deepEqual(second, ["allow", "allow", "nudge"]);
+  });
+
+  it("without a mutation the ladder keeps escalating (regression)", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { command: "grep foo" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "reset_c", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    // No edit: epoch unchanged, so no reset — the next detection blocks.
+    assert.equal(step(state, opts, "reset_c", "b0", "shell", input, "hit"), "block");
+  });
+});
+
 describe("stale counters suppress nudges after restart-style reuse", () => {
   it("without resetTurn, second cycle blocks instead of nudging", () => {
     const state = createLoopState();

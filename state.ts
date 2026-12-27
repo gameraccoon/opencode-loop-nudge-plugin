@@ -20,6 +20,7 @@ export interface SessionState {
   mutationEpoch: number;
   nudgeCount: number;
   blockCount: number;
+  lastInterventionEpoch: number;
   nextClusterId: number;
 }
 
@@ -44,7 +45,8 @@ export function getSession(state: LoopState, sessionID: string, opts: LoopOption
     state.sessions.delete(oldest);
   }
   const fresh: SessionState = {
-    calls: [], pending: new Map(), mutationEpoch: 0, nudgeCount: 0, blockCount: 0, nextClusterId: 1,
+    calls: [], pending: new Map(), mutationEpoch: 0, nudgeCount: 0, blockCount: 0,
+    lastInterventionEpoch: 0, nextClusterId: 1,
   };
   state.sessions.set(sessionID, fresh);
   return fresh;
@@ -114,6 +116,11 @@ export function evaluateBefore(
     }
   }
 
+  if (s.lastInterventionEpoch !== s.mutationEpoch) {
+    s.nudgeCount = 0;
+    s.blockCount = 0;
+  }
+
   let action: Decision["action"];
   if (opts.mode === "advisory") {
     action = "nudge";
@@ -143,6 +150,8 @@ export function evaluateBefore(
     message =
       "Loop guard: repeated command cycle ignored; stopping this turn to prevent wasted work.";
   }
+
+  s.lastInterventionEpoch = s.mutationEpoch;
 
   if (action === "nudge") s.pending.set(event.id, pending);
   return { action, period: match.period, message };

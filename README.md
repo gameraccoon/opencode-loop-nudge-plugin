@@ -56,7 +56,7 @@ Restart OpenCode (or `touch index.ts`) to reload.
 node --experimental-strip-types --test detect.test.ts state.test.ts
 ```
 
-49 tests should pass. Node with `--experimental-strip-types` is used only for local tests, not required by the plugin at runtime.
+All tests should pass. Node with `--experimental-strip-types` is used only for local tests, not required by the plugin at runtime.
 
 ## Manual verification checklist
 
