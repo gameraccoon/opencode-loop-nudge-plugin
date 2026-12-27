@@ -8,6 +8,7 @@ export interface LoopOptions {
   similarityThreshold: number;
   requireStagnantOutput: boolean;
   maxBlocksPerTurn: number;
+  compactAfterBlocks: number;
   historyWindow: number;
   maxTrackedSessions: number;
   exemptTools: string[];
@@ -22,6 +23,7 @@ export const DEFAULT_OPTIONS: LoopOptions = {
   similarityThreshold: 0.9,
   requireStagnantOutput: true,
   maxBlocksPerTurn: 3,
+  compactAfterBlocks: 1,
   historyWindow: 24,
   maxTrackedSessions: 200,
   exemptTools: ["skill"],
@@ -71,6 +73,7 @@ export function resolveOptions(raw: unknown): LoopOptions {
         ? src.requireStagnantOutput
         : DEFAULT_OPTIONS.requireStagnantOutput,
     maxBlocksPerTurn: clampInt(src.maxBlocksPerTurn, DEFAULT_OPTIONS.maxBlocksPerTurn, 1, 64),
+    compactAfterBlocks: clampInt(src.compactAfterBlocks, DEFAULT_OPTIONS.compactAfterBlocks, 1, 64),
     historyWindow: clampInt(src.historyWindow, DEFAULT_OPTIONS.historyWindow, 1, 4096),
     maxTrackedSessions: clampInt(
       src.maxTrackedSessions,

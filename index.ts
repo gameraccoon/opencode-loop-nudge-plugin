@@ -46,6 +46,18 @@ export default Plugin.define({
             );
           });
       }
+      if (decision.action === "compact") {
+        await ctx.session
+          .compact({ sessionID: event.sessionID })
+          .catch((err) => {
+            console.log(
+              "[loop-nudge] compact failed",
+              err instanceof Error ? err.message : String(err),
+            );
+          });
+        // do NOT throw — the tool call runs, then compaction executes
+        // at the next step boundary
+      }
     });
 
     await ctx.tool.hook("execute.after", (event) => {

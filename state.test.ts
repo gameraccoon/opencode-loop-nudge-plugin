@@ -5,7 +5,7 @@ import { DEFAULT_OPTIONS, resolveOptions } from "./detect.ts";
 
 function step(state: any, opts: any, sid: string, id: string, tool: string, input: unknown, result = "ok") {
   const d = evaluateBefore(state, { tool, sessionID: sid, id, input }, opts);
-  if (d.action === "allow" || d.action === "nudge") {
+  if (d.action === "allow" || d.action === "nudge" || d.action === "compact") {
     recordAfter(state, { tool, sessionID: sid, id, status: "completed", result }, opts);
   }
   return d.action;
@@ -21,7 +21,7 @@ describe("period-1 loop and escalation", () => {
     assert.deepEqual(first, ["allow", "allow", "nudge"]);
     const rest = Array.from({ length: 4 }, (_, i) =>
       step(state, opts, "p1", `b${i}`, "shell", input, "hit"));
-    assert.deepEqual(rest, ["block", "block", "block", "interrupt"]);
+    assert.deepEqual(rest, ["block", "block", "block", "compact"]);
   });
 });
 
@@ -199,10 +199,10 @@ describe("fresh loop after progress resets the ladder", () => {
     const first = Array.from({ length: 3 }, (_, i) =>
       step(state, opts, "reset_b", `a${i}`, "shell", input, "hit"));
     assert.deepEqual(first, ["allow", "allow", "nudge"]);
-    // Escalate: block×3 then interrupt (step skips recordAfter for these).
+    // Escalate: block×3 then compact (step skips recordAfter for these).
     const rest = Array.from({ length: 4 }, (_, i) =>
       step(state, opts, "reset_b", `b${i}`, "shell", input, "hit"));
-    assert.deepEqual(rest, ["block", "block", "block", "interrupt"]);
+    assert.deepEqual(rest, ["block", "block", "block", "compact"]);
     assert.equal(step(state, opts, "reset_b", "e0", "edit", { path: "a.ts" }), "allow");
     const second = Array.from({ length: 3 }, (_, i) =>
       step(state, opts, "reset_b", `c${i}`, "shell", input, "hit"));
@@ -218,6 +218,68 @@ describe("fresh loop after progress resets the ladder", () => {
     assert.deepEqual(first, ["allow", "allow", "nudge"]);
     // No edit: epoch unchanged, so no reset — the next detection blocks.
     assert.equal(step(state, opts, "reset_c", "b0", "shell", input, "hit"), "block");
+  });
+});
+
+describe("compact rung", () => {
+  it("loop → nudge → block×3 → compact → interrupt", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { command: "grep foo *.ts" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "cmp_a", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    const rest = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "cmp_a", `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(rest, ["block", "block", "block", "compact"]);
+    assert.equal(step(state, opts, "cmp_a", "c0", "shell", input, "hit"), "interrupt");
+  });
+
+  it("compactAfterBlocks: 2 fires compact twice, then interrupt", () => {
+    const state = createLoopState();
+    const opts = resolveOptions({ ...DEFAULT_OPTIONS, compactAfterBlocks: 2 });
+    const input = { command: "grep foo *.ts" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "cmp_b", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    const rest = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "cmp_b", `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(rest, ["block", "block", "block", "compact"]);
+    assert.equal(step(state, opts, "cmp_b", "c0", "shell", input, "hit"), "compact");
+    assert.equal(step(state, opts, "cmp_b", "c1", "shell", input, "hit"), "interrupt");
+  });
+
+  it("compact does not increment blockCount", () => {
+    const state = createLoopState();
+    const opts = resolveOptions({ ...DEFAULT_OPTIONS, compactAfterBlocks: 2 });
+    const input = { command: "grep foo *.ts" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "cmp_c", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    const rest = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "cmp_c", `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(rest, ["block", "block", "block", "compact"]);
+    assert.equal(step(state, opts, "cmp_c", "c0", "shell", input, "hit"), "compact");
+    assert.equal(step(state, opts, "cmp_c", "c1", "shell", input, "hit"), "interrupt");
+  });
+
+  it("epoch reset clears compactCount", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { command: "grep foo *.ts" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "cmp_d", `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    const rest = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "cmp_d", `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(rest, ["block", "block", "block", "compact"]);
+    assert.equal(step(state, opts, "cmp_d", "e0", "edit", { path: "a.ts" }), "allow");
+    const second = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, "cmp_d", `f${i}`, "shell", input, "hit"));
+    assert.deepEqual(second, ["allow", "allow", "nudge"]);
+    const third = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "cmp_d", `g${i}`, "shell", input, "hit"));
+    assert.deepEqual(third, ["block", "block", "block", "compact"]);
   });
 });
 

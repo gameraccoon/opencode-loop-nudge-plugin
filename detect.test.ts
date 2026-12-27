@@ -119,6 +119,7 @@ describe("resolveOptions", () => {
   it("undefined gives defaults", () => assert.deepEqual(resolveOptions(undefined), {
     mode: "nudge-then-block", repeatCount: 3, maxPeriod: 4, maxEditDistance: 4,
     similarityThreshold: 0.9, requireStagnantOutput: true, maxBlocksPerTurn: 3,
+    compactAfterBlocks: 1,
     historyWindow: 24, maxTrackedSessions: 200, exemptTools: ["skill"],
     exemptCommands: ["sleep *", "watch *", "*install*", "*bootstrap*"],
   }));

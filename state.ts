@@ -20,6 +20,7 @@ export interface SessionState {
   mutationEpoch: number;
   nudgeCount: number;
   blockCount: number;
+  compactCount: number;
   lastInterventionEpoch: number;
   nextClusterId: number;
 }
@@ -46,6 +47,7 @@ export function getSession(state: LoopState, sessionID: string, opts: LoopOption
   }
   const fresh: SessionState = {
     calls: [], pending: new Map(), mutationEpoch: 0, nudgeCount: 0, blockCount: 0,
+    compactCount: 0,
     lastInterventionEpoch: 0, nextClusterId: 1,
   };
   state.sessions.set(sessionID, fresh);
@@ -62,7 +64,7 @@ export interface ToolBeforeEventLike {
 }
 
 export interface Decision {
-  action: "allow" | "nudge" | "block" | "interrupt";
+  action: "allow" | "nudge" | "block" | "compact" | "interrupt";
   period?: number;
   message: string;
 }
@@ -119,18 +121,23 @@ export function evaluateBefore(
   if (s.lastInterventionEpoch !== s.mutationEpoch) {
     s.nudgeCount = 0;
     s.blockCount = 0;
+    s.compactCount = 0;
   }
 
   let action: Decision["action"];
   if (opts.mode === "advisory") {
     action = "nudge";
   } else if (opts.mode === "block") {
-    action = s.blockCount >= opts.maxBlocksPerTurn ? "interrupt" : "block";
+    action = s.blockCount >= opts.maxBlocksPerTurn
+      ? (s.compactCount < opts.compactAfterBlocks ? "compact" : "interrupt")
+      : "block";
   } else {
     // nudge-then-block: first intervention in this turn nudges.
     action = s.nudgeCount + s.blockCount === 0
       ? "nudge"
-      : s.blockCount >= opts.maxBlocksPerTurn ? "interrupt" : "block";
+      : s.blockCount >= opts.maxBlocksPerTurn
+        ? (s.compactCount < opts.compactAfterBlocks ? "compact" : "interrupt")
+        : "block";
   }
 
   let message: string;
@@ -145,6 +152,11 @@ export function evaluateBefore(
     message =
       `Loop guard: repeated ${match.period}-step command cycle detected without progress ` +
       `(${normalized}). Stop repeating and take a different step or report to the user.`;
+  } else if (action === "compact") {
+    s.compactCount++;
+    message =
+      "Loop guard: repeated command cycle detected; compacting session " +
+      "context to break the loop.";
   } else {
     s.blockCount++;
     message =
