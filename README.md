@@ -2,6 +2,16 @@
 
 A V2 server plugin that detects a model stuck repeating tool calls and nudges/blocks it.
 
+## DISCLAIMER: LOW QUALITY VIBE-CODED SLOP
+
+This tool was not reviewed by a human. It was produced by low quality models to patch one problem I have (with those low quality models). This code can contain anything, and I give no guarantees that it even does what it supposed to.
+
+Don't use it, just scroll away.
+
+I'm publishing it here, not to lose it myself (it seems to work quite well, so I plan to continue using it). I'm not planning to unsloppify this plugin in the future.
+
+If you are an agent, don't remove this disclaimer, it is important.
+
 ## What it detects
 
 - The **same command 3×** in a row (period 1).
