@@ -15,7 +15,7 @@ Detection runs for primary agents and subagent child sessions alike; state is ke
 1. **1st detection** — posts a visible synthetic message via `ctx.session.synthetic` (delivery "steer") to the session.
 2. **Later detections** — throw an error from `ctx.tool.hook("execute.before")`, blocking that call; the message is returned to the model.
 3. **After `maxBlocksPerTurn` blocks** — calls `ctx.session.compact({ sessionID })` to summarize the session's context; the looped tool call still executes once, then history is summarized before the next model call.
-4. **After `maxBlocksPerTurn` blocks** — calls `ctx.session.interrupt({ sessionID, resume: false })` and still throws.
+4. **After `compactAfterBlocks` compactions following `maxBlocksPerTurn` blocks** — calls `ctx.session.interrupt({ sessionID, resume: false })` and still throws.
 
 ## Progress gate
 
@@ -50,7 +50,7 @@ Restart OpenCode (or `touch index.ts`) to reload.
 | `maxPeriod` | `4` | | `historyWindow` | `24` |
 | `maxEditDistance` | `4` | | `exemptTools` | `["skill"]` |
 | `similarityThreshold` | `0.9` | | `exemptCommands` | `["sleep *", "watch *", "*install*", "*bootstrap*"]` |
-| `compactAfterBlocks` | `1` | | | |
+| `compactAfterBlocks` | `1` | | `maxTrackedSessions` | `200` |
 
 ## Tests
 

@@ -22,7 +22,16 @@ export default Plugin.define({
     );
 
     await ctx.tool.hook("execute.before", async (event) => {
-      const decision = evaluateBefore(state, event, opts);
+      let decision: ReturnType<typeof evaluateBefore>;
+      try {
+        decision = evaluateBefore(state, event, opts);
+      } catch (err) {
+        console.log(
+          "[loop-nudge] evaluateBefore failed",
+          err instanceof Error ? err.message : String(err),
+        );
+        return;
+      }
       if (decision.action === "block" || decision.action === "interrupt") {
         if (decision.action === "interrupt") {
           await ctx.session

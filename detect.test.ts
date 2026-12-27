@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  assignClusterId, canonicalize, detectLoop, isExempt, isMutatingTool, isStagnant,
-  levenshtein, nearEqual, resolveOptions, resultFingerprint,
+  DEFAULT_OPTIONS, assignClusterId, canonicalize, detectLoop, isExempt, isMutatingTool,
+  isStagnant, levenshtein, nearEqual, resolveOptions, resultFingerprint,
 } from "./detect.ts";
 
 describe("levenshtein", () => {
@@ -29,6 +29,14 @@ describe("nearEqual", () => {
     const a = "z".repeat(20);
     assert.equal(nearEqual(a, a.slice(0, 10) + "wxywx" + a.slice(15), opts), false);
   });
+  it("long identical strings short-circuit to true", () => {
+    const a = "x".repeat(5000);
+    assert.equal(nearEqual(a, a, DEFAULT_OPTIONS), true);
+  });
+  it("fuzzy disabled above 4096 chars", () =>
+    assert.equal(nearEqual("x".repeat(5000), "x".repeat(4999) + "y", DEFAULT_OPTIONS), false));
+  it("still fuzzy at the 4096 limit", () =>
+    assert.equal(nearEqual("x".repeat(4096), "x".repeat(4095) + "y", DEFAULT_OPTIONS), true));
 });
 
 describe("canonicalize", () => {
@@ -43,6 +51,15 @@ describe("canonicalize", () => {
     assert.equal(a.normalized, b.normalized);
     assert.match(a.signature, /<HOME>/);
   });
+  it("~ and $HOME only expand as path prefixes, not inside words", () => {
+    const a = canonicalize("shell", { command: "grep 'a~b' x" });
+    const b = canonicalize("shell", { command: "grep 'a$HOMEb' x" });
+    assert.notEqual(a.normalized, b.normalized);
+    assert.ok(!a.normalized.includes("<HOME>"));
+    assert.ok(!b.normalized.includes("<HOME>"));
+    assert.equal(canonicalize("shell", { command: "echo $HOMEBREW" }).normalized, "echo $HOMEBREW");
+    assert.equal(canonicalize("shell", { command: "tr '~' ' '" }).normalized, "tr '~' ' '");
+  });
   it("grep keeps pattern+flags and ignores path", () => {
     const a = canonicalize("grep", { pattern: "TODO", flags: ["-n"], path: "/a/b" });
     const b = canonicalize("grep", { pattern: "TODO", flags: ["-n"], path: "/x/y" });
@@ -52,6 +69,11 @@ describe("canonicalize", () => {
     const a = canonicalize("custom", { b: 1, a: { nested: 2, description: "x" } });
     const b = canonicalize("custom", { a: { nested: 2, description: "y" }, b: 1 });
     assert.equal(a.normalized, b.normalized);
+  });
+  it("cyclic input does not throw", () => {
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic.self = cyclic;
+    assert.ok(canonicalize("custom", cyclic).signature.includes("[circular]"));
   });
 });
 
@@ -88,6 +110,16 @@ describe("resultFingerprint", () => {
   });
   it("caps at 8000 chars", () =>
     assert.equal(resultFingerprint("x".repeat(20000)).length, 8000));
+  it("normalizes timestamps after the 8000-char prefix", () => {
+    const prefix = "x".repeat(7900);
+    const a = resultFingerprint(prefix + "2026-01-01T00:00:00Z");
+    const b = resultFingerprint(prefix + "2026-01-02T00:00:00Z");
+    const c = resultFingerprint(prefix + "2026-01-01T00:00:00Z extra");
+    assert.ok(a.includes("<TS>"));
+    assert.ok(b.includes("<TS>"));
+    assert.equal(a, b);
+    assert.notEqual(a, c);
+  });
 });
 
 describe("isStagnant", () => {
@@ -104,6 +136,10 @@ describe("isExempt", () => {
   it("exempt command sleep", () => assert.equal(isExempt("shell", "sleep 5", ex), true));
   it("exempt command install", () => assert.equal(isExempt("shell", "npm install foo", ex), true));
   it("non-exempt command", () => assert.equal(isExempt("shell", "grep foo", ex), false));
+  it("command globs only apply to shell tool", () => {
+    assert.equal(isExempt("edit", "npm install foo", DEFAULT_OPTIONS), false);
+    assert.equal(isExempt("shell", "sleep 5", DEFAULT_OPTIONS), true);
+  });
 });
 
 describe("isMutatingTool", () => {

@@ -87,6 +87,29 @@ describe("progress gate", () => {
   });
 });
 
+describe("concurrent calls across a mutation", () => {
+  it("in-flight call spanning a mutation keeps its old epoch", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const sid = "ep1";
+    const input = { command: "grep foo" };
+    // Start a shell call at epoch 0, leaving it pending.
+    assert.equal(evaluateBefore(state, { tool: "shell", sessionID: sid, id: "a0", input }, opts).action, "allow");
+    // An edit completes and bumps the epoch to 1.
+    assert.equal(step(state, opts, sid, "e0", "edit", { path: "a.ts" }, "ok"), "allow");
+    // The earlier shell call completes after the mutation but keeps epoch 0.
+    recordAfter(state, { tool: "shell", sessionID: sid, id: "a0", status: "completed", result: "hit" }, opts);
+    // Two more identical shell calls at epoch 1.
+    assert.equal(step(state, opts, sid, "n0", "shell", input, "hit"), "allow");
+    assert.equal(step(state, opts, sid, "n1", "shell", input, "hit"), "allow");
+    // Mixed epochs in the 3-call window suppress the loop detection.
+    assert.equal(
+      evaluateBefore(state, { tool: "shell", sessionID: sid, id: "n2", input }, opts).action,
+      "allow",
+    );
+  });
+});
+
 describe("modes and exemptions", () => {
   it("advisory never blocks", () => {
     const state = createLoopState();
@@ -111,6 +134,33 @@ describe("modes and exemptions", () => {
     const actions = Array.from({ length: 4 }, (_, i) =>
       step(state, opts, "m1", `s${i}`, "shell", { command: "sleep 5" }, "hit"));
     assert.deepEqual(actions, ["allow", "allow", "allow", "allow"]);
+  });
+
+  it("exempt commands are not recorded in call history", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const actions = Array.from({ length: 5 }, (_, i) =>
+      step(state, opts, "ex1", `s${i}`, "shell", { command: "sleep 5" }, "ok"));
+    assert.deepEqual(actions, ["allow", "allow", "allow", "allow", "allow"]);
+    assert.equal(state.sessions.get("ex1")!.calls.length, 0);
+  });
+
+  it("exempt mutating tool still resets progress and the ladder", () => {
+    const state = createLoopState();
+    const opts = resolveOptions({ exemptTools: ["skill", "edit"] });
+    const sid = "ex2";
+    const input = { command: "grep foo" };
+    const first = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, sid, `a${i}`, "shell", input, "hit"));
+    assert.deepEqual(first, ["allow", "allow", "nudge"]);
+    // The exempt edit is not recorded, but it still bumps the epoch and clears calls.
+    assert.equal(step(state, opts, sid, "e0", "edit",
+      { path: "a.ts", oldString: "x", newString: "y" }, "ok"), "allow");
+    assert.equal(state.sessions.get(sid)!.mutationEpoch, 1);
+    assert.equal(state.sessions.get(sid)!.calls.length, 0);
+    const second = Array.from({ length: 3 }, (_, i) =>
+      step(state, opts, sid, `b${i}`, "shell", input, "hit"));
+    assert.deepEqual(second, ["allow", "allow", "nudge"]);
   });
 });
 
@@ -151,10 +201,10 @@ describe("V2 event dispatch", () => {
     const state = createLoopState();
     seedCounts(state, "ses_s");
     for (const t of ["synthetic", "compaction", "move"]) {
-      handleSessionEvent(state, {
+      assert.equal(handleSessionEvent(state, {
         type: "session.inbox.enqueued",
         data: { sessionID: "ses_s", inboxID: "m", item: { type: t } },
-      });
+      }), null);
     }
     assert.equal(state.sessions.has("ses_s"), true); // untouched
   });
@@ -280,6 +330,43 @@ describe("compact rung", () => {
     const third = Array.from({ length: 4 }, (_, i) =>
       step(state, opts, "cmp_d", `g${i}`, "shell", input, "hit"));
     assert.deepEqual(third, ["block", "block", "block", "compact"]);
+  });
+
+  it("compact-rung edit resets progress and the ladder", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const sid = "ce1";
+    const input = { command: "grep foo" };
+    // Drive shell calls until the compact rung fires.
+    let action = "";
+    let i = 0;
+    while (action !== "compact") {
+      action = step(state, opts, sid, `ce${i}`, "shell", input, "hit");
+      i++;
+    }
+    // The compact-rung edit is recorded as pending, so it bumps the epoch and clears calls.
+    assert.equal(step(state, opts, sid, "ce_edit", "edit",
+      { path: "a.ts", oldString: "x", newString: "y" }, "ok"), "allow");
+    assert.equal(state.sessions.get(sid)!.mutationEpoch, 1);
+    assert.equal(state.sessions.get(sid)!.calls.length, 1);
+    assert.equal(state.sessions.get(sid)!.calls[0].tool, "edit");
+    assert.equal(state.sessions.get(sid)!.calls[0].mutationEpoch, 1);
+    // Ladder restarts at nudge, not interrupt.
+    const after = Array.from({ length: 3 }, (_, j) =>
+      step(state, opts, sid, `ce_after${j}`, "shell", input, "hit"));
+    assert.deepEqual(after, ["allow", "allow", "nudge"]);
+  });
+
+  it("compact-rung call with changed result allows the next repeat", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const sid = "ce2";
+    const input = { command: "grep foo" };
+    const lead = Array.from({ length: 6 }, (_, i) =>
+      step(state, opts, sid, `ce${i}`, "shell", input, "hit"));
+    assert.deepEqual(lead, ["allow", "allow", "nudge", "block", "block", "block"]);
+    assert.equal(step(state, opts, sid, "ce_compact", "shell", input, "changed"), "compact");
+    assert.equal(step(state, opts, sid, "ce_next", "shell", input, "hit"), "allow");
   });
 });
 

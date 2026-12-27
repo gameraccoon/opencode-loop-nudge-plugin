@@ -75,7 +75,13 @@ export function evaluateBefore(
   const nowMs = now ?? Date.now();
   const s = getSession(state, event.sessionID, opts);
   const { normalized, signature } = canonicalize(event.tool, event.input);
-  if (isExempt(event.tool, normalized, opts)) return { action: "allow", message: "" };
+  if (isExempt(event.tool, normalized, opts)) {
+    s.pending.set(event.id, {
+      tool: event.tool, signature, normalized, clusterId: 0, time: nowMs,
+      mutationEpoch: s.mutationEpoch,
+    });
+    return { action: "allow", message: "" };
+  }
 
   const clusterId = assignClusterId(signature, s.calls, s.nextClusterId, opts);
   if (clusterId === s.nextClusterId) s.nextClusterId++;
@@ -165,7 +171,7 @@ export function evaluateBefore(
 
   s.lastInterventionEpoch = s.mutationEpoch;
 
-  if (action === "nudge") s.pending.set(event.id, pending);
+  if (action === "nudge" || action === "compact") s.pending.set(event.id, pending);
   return { action, period: match.period, message };
 }
 
@@ -184,6 +190,13 @@ export function recordAfter(state: LoopState, event: ToolAfterEventLike, opts: L
   const p = s.pending.get(event.id);
   if (!p) return;
   s.pending.delete(event.id);
+  if (isExempt(p.tool, p.normalized, opts)) {
+    if (event.status === "completed" && isMutatingTool(event.tool)) {
+      s.mutationEpoch++;
+      s.calls.length = 0;
+    }
+    return;
+  }
 
   const fingerprint = event.status === "completed"
     ? resultFingerprint(event.result)
@@ -196,7 +209,9 @@ export function recordAfter(state: LoopState, event: ToolAfterEventLike, opts: L
   s.calls.push({
     tool: p.tool, signature: p.signature, normalized: p.normalized, clusterId: p.clusterId,
     resultHash: fingerprint, status: event.status, callID: event.id, time: p.time,
-    mutationEpoch: s.mutationEpoch,
+    mutationEpoch: event.status === "completed" && isMutatingTool(event.tool)
+      ? s.mutationEpoch
+      : p.mutationEpoch,
   });
 
   const keep = Math.max(opts.historyWindow, opts.maxPeriod * opts.repeatCount + 8);
@@ -226,8 +241,11 @@ export function handleSessionEvent(
   if (event.type === "session.inbox.enqueued") {
     const itemType = event.data.item?.type;
     if (itemType === undefined) return null; // envelope missing → ignore silently
-    if (itemType === "user") resetTurn(state, sid);
-    return "reset";
+    if (itemType === "user") {
+      resetTurn(state, sid);
+      return "reset";
+    }
+    return null;
   }
   if (event.type === "session.deleted") forgetSession(state, sid);
   return event.type === "session.deleted" ? "forget" : null;

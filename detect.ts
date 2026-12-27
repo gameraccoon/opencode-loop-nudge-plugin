@@ -32,6 +32,8 @@ export const DEFAULT_OPTIONS: LoopOptions = {
 
 const MODES: readonly string[] = ["advisory", "nudge-then-block", "block"];
 
+const MAX_FUZZY_LEN = 4096;
+
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
   return Math.min(max, Math.max(min, n));
@@ -101,17 +103,30 @@ export interface CallRecord {
 const NARRATIVE_KEYS = new Set(["description", "title", "reason", "timeout"]);
 
 function sortKeysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeysDeep);
-  if (value !== null && typeof value === "object") {
-    const src = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(src).sort()) {
-      if (NARRATIVE_KEYS.has(key)) continue;
-      out[key] = sortKeysDeep(src[key]);
+  const seen = new Set<unknown>();
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) {
+      if (seen.has(v)) return "[circular]";
+      seen.add(v);
+      const out = v.map(walk);
+      seen.delete(v);
+      return out;
     }
-    return out;
-  }
-  return value;
+    if (v !== null && typeof v === "object") {
+      if (seen.has(v)) return "[circular]";
+      seen.add(v);
+      const src = v as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(src).sort()) {
+        if (NARRATIVE_KEYS.has(key)) continue;
+        out[key] = walk(src[key]);
+      }
+      seen.delete(v);
+      return out;
+    }
+    return v;
+  };
+  return walk(value);
 }
 
 function stableStringify(value: unknown): string {
@@ -143,7 +158,8 @@ function stableStringify(value: unknown): string {
 }
 
 function normalizeText(text: string): string {
-  let out = text.replace(/\$HOME/g, "<HOME>").replace(/~/g, "<HOME>");
+  let out = text.replace(/(^|[\s="'])~(?=\/|$|\s)/g, "$1<HOME>");
+  out = out.replace(/\$HOME(?=[\/"'\s]|$)/g, "<HOME>");
   out = out.replace(/\s+/g, " ").trim();
   return out;
 }
@@ -208,6 +224,7 @@ export function nearEqual(
   opts: Pick<LoopOptions, "maxEditDistance" | "similarityThreshold">,
 ): boolean {
   if (a === b) return true;
+  if (a.length > MAX_FUZZY_LEN || b.length > MAX_FUZZY_LEN) return false;
   const lenDiff = Math.abs(a.length - b.length);
   const maxLen = Math.max(a.length, b.length, 1);
   if (lenDiff > opts.maxEditDistance && 1 - lenDiff / maxLen < opts.similarityThreshold) {
@@ -287,13 +304,13 @@ export function resultFingerprint(result: unknown): string {
   } else {
     text = stableStringify(result);
   }
-  if (text.length > 8000) text = text.slice(0, 8000);
   text = text
     .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, "<TS>")
     .replace(/0x[0-9a-fA-F]+/g, "<ADDR>")
     .replace(/\d+(?:\.\d+)?(?:ms|s|m)\b/g, "<DUR>")
     .replace(/\s+/g, " ")
     .trim();
+  if (text.length > 8000) text = text.slice(0, 8000).trim();
   return text;
 }
 
@@ -331,6 +348,7 @@ export function isExempt(
   for (const t of opts.exemptTools) {
     if (t.toLowerCase() === tool.toLowerCase()) return true;
   }
+  if (tool.toLowerCase() !== "shell") return false;
   for (const glob of opts.exemptCommands) {
     if (globToRegex(glob).test(normalized)) return true;
   }
