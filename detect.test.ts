@@ -101,20 +101,33 @@ describe("assignClusterIdWithPending", () => {
     { signature: "grep asdf:40", clusterId: 1 },
     { signature: "grep zzz", clusterId: 2 },
   ] as any[];
+  const recentSigs = [
+    { signature: "grep wwwwwww", clusterId: 4 },
+    { signature: "grep zzz", clusterId: 5 },
+  ] as any[];
 
   it("pending-only match returns the pending call's cluster id", () =>
-    assert.equal(assignClusterIdWithPending("grep zzz", recs, pending, 3, opts), 2));
+    assert.equal(assignClusterIdWithPending("grep zzz", recs, pending, [], 3, opts), 2));
   it("no match in recent or pending returns nextClusterId", () =>
     // "cat baz" is far from both the recent "grep asdf:*" records and the
     // pending "grep asdf:40"/"grep zzz" signatures (distance > maxEditDistance).
-    assert.equal(assignClusterIdWithPending("cat baz", recs, pending, 3, opts), 3));
+    assert.equal(assignClusterIdWithPending("cat baz", recs, pending, [], 3, opts), 3));
   it("completed match wins over pending (order check)", () => {
     // "grep asdf:40" is near-equal to both recs[2] ("grep asdf:30", id 0)
     // and pending[0] ("grep asdf:40", id 1); recent must win.
-    assert.equal(assignClusterIdWithPending("grep asdf:40", recs, pending, 3, opts), 0);
+    assert.equal(assignClusterIdWithPending("grep asdf:40", recs, pending, [], 3, opts), 0);
   });
   it("pending match with empty recent still reuses cluster id", () =>
-    assert.equal(assignClusterIdWithPending("grep zzz", [], pending, 3, opts), 2));
+    assert.equal(assignClusterIdWithPending("grep zzz", [], pending, [], 3, opts), 2));
+  it("recentSigs-only match returns that cluster id", () =>
+    // "grep wwwwwww" is far from recs and pending (distance > maxEditDistance)
+    // but near-equal to recentSigs[0].
+    assert.equal(assignClusterIdWithPending("grep wwwwwww", recs, pending, recentSigs, 3, opts), 4));
+  it("recentSigs is scanned last: pending wins over recentSigs", () => {
+    // "grep zzz" matches pending[1] (id 2) and recentSigs[1] (id 5); pending
+    // is scanned first, so the pending cluster id must win.
+    assert.equal(assignClusterIdWithPending("grep zzz", recs, pending, recentSigs, 3, opts), 2);
+  });
 });
 
 describe("detectLoop", () => {

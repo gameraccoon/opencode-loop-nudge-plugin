@@ -31,6 +31,7 @@ export interface SessionState {
   nextClusterId: number;
   steps: StepRecord[];
   currentStep: CurrentStep | null;
+  recentSigs: { signature: string; clusterId: number }[];
 }
 
 export interface LoopState {
@@ -57,7 +58,7 @@ export function getSession(state: LoopState, sessionID: string, opts: LoopOption
     calls: [], pending: new Map(), mutationEpoch: 0, nudgeCount: 0, blockCount: 0,
     compactCount: 0,
     lastInterventionEpoch: 0, nextClusterId: 1,
-    steps: [], currentStep: null,
+    steps: [], currentStep: null, recentSigs: [],
   };
   state.sessions.set(sessionID, fresh);
   return fresh;
@@ -96,9 +97,11 @@ export function evaluateBefore(
     signature: p.signature, clusterId: p.clusterId,
   }));
   const clusterId = assignClusterIdWithPending(
-    signature, s.calls, pendingSigs, s.nextClusterId, opts,
+    signature, s.calls, pendingSigs, s.recentSigs, s.nextClusterId, opts,
   );
   if (clusterId === s.nextClusterId) s.nextClusterId++;
+  s.recentSigs.push({ signature, clusterId });
+  if (s.recentSigs.length > 16) s.recentSigs.splice(0, s.recentSigs.length - 16);
 
   // Batch-aware detection: group calls into steps by messageID. A step is the
   // set of cluster ids of one assistant message's tool-call batch; repetition
@@ -227,6 +230,7 @@ export function recordAfter(state: LoopState, event: ToolAfterEventLike, opts: L
     if (event.status === "completed" && isMutatingTool(event.tool)) {
       s.mutationEpoch++;
       s.calls.length = 0;
+      s.recentSigs.length = 0;
     }
     return;
   }

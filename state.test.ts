@@ -419,3 +419,191 @@ describe("stale counters suppress nudges after restart-style reuse", () => {
     assert.ok(!next.includes("nudge"));
   });
 });
+describe("edit loop repro", () => {
+  it("alternating apply/revert edits nudges on the 6th call", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const apply = {
+      path: "/f.ts",
+      oldString: `/** Drain the queue, skipping items already marked done. */
+export function processQueue(items: QueueItem[]): Result[] {
+  const results: Result[] = [];
+  const pending = items.filter((item) => !item.done);
+  for (const item of pending) {
+    if (item.done) {
+      results.push(item);
+      continue;
+    }
+    const next = handle(item);
+    if (next) {
+      results.push(next);
+    }
+  }
+  return results;
+}
+
+/** Handle a single queue item, returning its result. */
+export function handle(item: QueueItem): Result | undefined {
+  if (item.kind === "skip") {
+    return undefined;
+  }
+  const value = transform(item);
+  if (value === undefined) {
+    return undefined;
+  }
+  return { id: item.id, value };
+}
+
+/** Transform a queue item into its payload value. */
+export function transform(item: QueueItem): string | undefined {
+  const raw = item.payload;
+  if (typeof raw === "string") {
+    return raw.trim();
+  }
+  if (Array.isArray(raw)) {
+    return raw.join(" ");
+  }
+  return undefined;
+}
+
+/** Summarize results for the audit log. */
+export function summarize(results: Result[]): string {
+  const done = results.filter((r) => r.value !== undefined);
+  return done.length + " of " + results.length + " items processed";
+}
+
+/** Format a single result line for the report. */
+export function formatLine(result: Result): string {
+  const value = result.value ?? "<none>";
+  return result.id + ": " + value;
+}
+
+/** Render the full report from a list of results. */
+export function renderReport(results: Result[]): string {
+  const lines = results.map(formatLine);
+  return lines.join("\n");
+}
+
+/** Parse a report line back into a result record. */
+export function parseLine(line: string): Result | undefined {
+  const idx = line.indexOf(":");
+  if (idx === -1) {
+    return undefined;
+  }
+  const id = line.slice(0, idx);
+  const value = line.slice(idx + 2);
+  return { id, value };
+}
+
+/** Collect all parsed results from a rendered report. */
+export function collectReport(report: string): Result[] {
+  const lines = report.split("\n");
+  const parsed: Result[] = [];
+  for (const line of lines) {
+    const result = parseLine(line);
+    if (result) {
+      parsed.push(result);
+    }
+  }
+  return parsed;
+}`,
+      newString: `/** Drain the queue, skipping items already marked done. */
+export function processQueue(items: QueueItem[]): Result[] {
+  const results: Result[] = [];
+  // One escalation per step.
+  const pending = items.filter((item) => !item.done);
+  for (const item of pending) {
+    if (item.done) {
+      results.push(item);
+      continue;
+    }
+    const next = handle(item);
+    if (next) {
+      results.push(next);
+    }
+  }
+  return results;
+}
+
+/** Handle a single queue item, returning its result. */
+export function handle(item: QueueItem): Result | undefined {
+  if (item.kind === "skip") {
+    return undefined;
+  }
+  const value = transform(item);
+  if (value === undefined) {
+    return undefined;
+  }
+  return { id: item.id, value };
+}
+
+/** Transform a queue item into its payload value. */
+export function transform(item: QueueItem): string | undefined {
+  const raw = item.payload;
+  if (typeof raw === "string") {
+    return raw.trim();
+  }
+  if (Array.isArray(raw)) {
+    return raw.join(" ");
+  }
+  return undefined;
+}
+
+/** Summarize results for the audit log. */
+export function summarize(results: Result[]): string {
+  const done = results.filter((r) => r.value !== undefined);
+  return done.length + " of " + results.length + " items processed";
+}
+
+/** Format a single result line for the report. */
+export function formatLine(result: Result): string {
+  const value = result.value ?? "<none>";
+  return result.id + ": " + value;
+}
+
+/** Render the full report from a list of results. */
+export function renderReport(results: Result[]): string {
+  const lines = results.map(formatLine);
+  return lines.join("\n");
+}
+
+/** Parse a report line back into a result record. */
+export function parseLine(line: string): Result | undefined {
+  const idx = line.indexOf(":");
+  if (idx === -1) {
+    return undefined;
+  }
+  const id = line.slice(0, idx);
+  const value = line.slice(idx + 2);
+  return { id, value };
+}
+
+/** Collect all parsed results from a rendered report. */
+export function collectReport(report: string): Result[] {
+  const lines = report.split("\n");
+  const parsed: Result[] = [];
+  for (const line of lines) {
+    const result = parseLine(line);
+    if (result) {
+      parsed.push(result);
+    }
+  }
+  return parsed;
+}`,
+    };
+    const revert = { path: "/f.ts", oldString: apply.newString, newString: apply.oldString };
+    const inputs = [apply, revert, apply, revert, apply, revert];
+    const actions = inputs.map((input, i) =>
+      step(state, opts, "editloop", `e${i}`, "edit", input, "Edited f.ts (1 replacement)"));
+    assert.equal(actions[5], "nudge");
+  });
+
+  it("six identical repeated edits nudge on the 6th call", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { path: "/f.ts", oldString: "A", newString: "B" };
+    const actions = Array.from({ length: 6 }, (_, i) =>
+      step(state, opts, "editloop2", `e${i}`, "edit", input, "Edited f.ts (1 replacement)"));
+    assert.equal(actions[5], "nudge");
+  });
+});

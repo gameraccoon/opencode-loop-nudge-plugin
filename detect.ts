@@ -257,6 +257,7 @@ export function assignClusterIdWithPending(
   signature: string,
   recent: readonly CallRecord[],
   pendingSigs: readonly { signature: string; clusterId: number }[],
+  recentSigs: readonly { signature: string; clusterId: number }[] = [],
   nextClusterId: number,
   opts: Pick<LoopOptions, "maxEditDistance" | "similarityThreshold">,
 ): number {
@@ -265,6 +266,9 @@ export function assignClusterIdWithPending(
   }
   for (let i = pendingSigs.length - 1; i >= 0; i--) {
     if (nearEqual(signature, pendingSigs[i].signature, opts)) return pendingSigs[i].clusterId;
+  }
+  for (let i = recentSigs.length - 1; i >= 0; i--) {
+    if (nearEqual(signature, recentSigs[i].signature, opts)) return recentSigs[i].clusterId;
   }
   return nextClusterId;
 }
