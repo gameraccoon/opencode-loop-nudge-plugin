@@ -189,3 +189,25 @@ export function resetTurn(state: LoopState, sessionID: string): void {
 export function forgetSession(state: LoopState, sessionID: string): void {
   state.sessions.delete(sessionID);
 }
+
+/** Pure V2-event dispatcher for loop-nudge's subscription loop in index.ts. */
+export interface EnqueuedEventLike {
+  type: string;
+  data?: { sessionID?: unknown; inboxID?: unknown; item?: { type?: unknown } };
+}
+
+export function handleSessionEvent(
+  state: LoopState,
+  event: EnqueuedEventLike,
+): "reset" | "forget" | null {
+  if (!event.data || typeof event.data.sessionID !== "string") return null;
+  const sid = event.data.sessionID as string;
+  if (event.type === "session.inbox.enqueued") {
+    const itemType = event.data.item?.type;
+    if (itemType === undefined) return null; // envelope missing → ignore silently
+    if (itemType === "user") resetTurn(state, sid);
+    return "reset";
+  }
+  if (event.type === "session.deleted") forgetSession(state, sid);
+  return event.type === "session.deleted" ? "forget" : null;
+}

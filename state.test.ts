@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createLoopState, evaluateBefore, recordAfter, resetTurn } from "./state.ts";
+import { createLoopState, evaluateBefore, handleSessionEvent, recordAfter, resetTurn } from "./state.ts";
 import { DEFAULT_OPTIONS, resolveOptions } from "./detect.ts";
 
 function step(state: any, opts: any, sid: string, id: string, tool: string, input: unknown, result = "ok") {
@@ -125,5 +125,71 @@ describe("session isolation and reset", () => {
     assert.equal(step(state, opts, "parent", "p0", "shell", input, "hit"), "allow");
     resetTurn(state, "child");
     assert.equal(step(state, opts, "child", "c9", "shell", input, "hit"), "allow");
+  });
+});
+
+function seedCounts(state: any, sid: string): void {
+  step(state, DEFAULT_OPTIONS, sid, "seed_a", "shell", { command: "grep foo" }, "hit");
+  step(state, DEFAULT_OPTIONS, sid, "seed_b", "shell", { command: "grep foo" }, "hit");
+}
+
+describe("V2 event dispatch", () => {
+  it("user enqueue under data.item resets the session entry", () => {
+    const state = createLoopState();
+    seedCounts(state, "ses_r");
+    assert.ok(state.sessions.has("ses_r"));
+    const result = handleSessionEvent(state, {
+      type: "session.inbox.enqueued",
+      data: { sessionID: "ses_r", inboxID: "msg_1", item: { type: "user" } },
+    });
+    assert.equal(result, "reset");
+    // resetTurn deletes the whole entry (verified semantics), not zeroes counters.
+    assert.equal(state.sessions.has("ses_r"), false);
+  });
+
+  it("non-user items do not reset", () => {
+    const state = createLoopState();
+    seedCounts(state, "ses_s");
+    for (const t of ["synthetic", "compaction", "move"]) {
+      handleSessionEvent(state, {
+        type: "session.inbox.enqueued",
+        data: { sessionID: "ses_s", inboxID: "m", item: { type: t } },
+      });
+    }
+    assert.equal(state.sessions.has("ses_s"), true); // untouched
+  });
+
+  it("deleted event forgets the session", () => {
+    const state = createLoopState();
+    seedCounts(state, "ses_d");
+    const r = handleSessionEvent(state, { type: "session.deleted", data: { sessionID: "ses_d" } });
+    assert.equal(r, "forget");
+    assert.equal(state.sessions.has("ses_d"), false);
+  });
+
+  it("malformed envelope is ignored without throwing", () => {
+    const state = createLoopState();
+    seedCounts(state, "ses_m");
+    assert.equal(handleSessionEvent(state, { type: "session.inbox.enqueued" }), null);
+    assert.equal(
+      handleSessionEvent(state, { type: "session.inbox.enqueued", data: {} as any }), null);
+    assert.equal(state.sessions.has("ses_m"), true); // still there
+  });
+});
+
+describe("stale counters suppress nudges after restart-style reuse", () => {
+  it("without resetTurn, second cycle blocks instead of nudging", () => {
+    const state = createLoopState();
+    const opts = DEFAULT_OPTIONS;
+    const input = { command: "grep foo" };
+    // first turn loops → nudge fires once, then block escalates
+    Array.from({ length: 3 }, (_, i) => step(state, opts, "ses_x", `a${i}`, "shell", input));
+    assert.equal(step(state, opts, "ses_x", "b0", "shell", input), "block");
+    // same session reused later WITHOUT any user-enqueue event reaching us…
+    const next = Array.from({ length: 4 }, (_, i) =>
+      step(state, opts, "ses_x", `c${i}`, "shell", input));
+    // …blocks forever because counts never cleared — documents why dispatch matters.
+    assert.ok(next.includes("block"));
+    assert.ok(!next.includes("nudge"));
   });
 });

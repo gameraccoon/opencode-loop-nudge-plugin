@@ -2,7 +2,7 @@
 import { Plugin } from "@opencode/plugin";
 import { resolveOptions } from "./detect.ts";
 import {
-  createLoopState, evaluateBefore, recordAfter, resetTurn, forgetSession,
+  createLoopState, evaluateBefore, recordAfter, handleSessionEvent,
 } from "./state.ts";
 
 export default Plugin.define({
@@ -78,15 +78,9 @@ export default Plugin.define({
           signal: controller.signal,
         })) {
           try {
-            if (event.type === "session.inbox.enqueued") {
-              if (event.item.type === "user") {
-                resetTurn(state, event.sessionID);
-              }
-            } else if (event.type === "session.deleted") {
-              forgetSession(state, event.sessionID);
-            }
+            handleSessionEvent(state, event as any);
           } catch {
-            // Ignore per-event errors; keep the loop alive.
+            // Keep the loop alive even if an envelope throws unexpectedly.
           }
         }
       } catch {
